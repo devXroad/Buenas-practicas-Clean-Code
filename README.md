@@ -152,27 +152,6 @@ function describirCoche(coche) {
 }
 ```
 
-## Parámetros por defecto
-
-Asigna el valor predeterminado en la firma de la función en lugar de usar condicionales o `||` dentro. *(Lenguajes modernos; en JS solo actúa ante `undefined`, respetando `0` o `false`).*
-
-**❌ Código erróneo:**
-
-```javascript
-function crearTienda(nombre) {
-  const nombreTienda = nombre || "Tienda Online";
-  return `Bienvenido a ${nombreTienda}`;
-}
-```
-
-**✅ Código correcto:**
-
-```javascript
-function crearTienda(nombre = "Tienda Online") {
-  return `Bienvenido a ${nombre}`;
-}
-```
-
 [Volver al índice](#índice)
 
 ---
