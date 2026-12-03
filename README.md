@@ -1538,3 +1538,231 @@ Los tests se escriben justo antes del código que los hace pasar (ver las [3 ley
 ```
 
 [Volver al índice](#índice)
+
+## 8. Concurrencia
+## Idea general
+
+Concurrencia es hacer **varias cosas a la vez** para ganar rendimiento. Es difícil porque el orden de ejecución cambia de una vez a otra, y los fallos aparecen de forma esporádica y son muy difíciles de reproducir.
+
+En JS el código corre en **un solo hilo**, pero cada `await` deja que **otras tareas se ejecuten y cambien los datos**. Es la misma condición de carrera que en Java, solo que ocurre en los `await`.
+
+```js
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+```
+
+## 1. Condición de carrera
+
+Varias tareas leen y modifican el mismo dato y el resultado depende de quién llegue antes. Se soluciona con un **mutex**: solo una tarea a la vez ejecuta el código protegido.
+
+❌ **Mal**
+
+```js
+let saldo = 100;
+
+async function retirar(cantidad) {
+  const actual = saldo;        // lee
+  await sleep(10);             // otra tarea entra aquí
+  saldo = actual - cantidad;   // escribe un valor viejo
+}
+
+await Promise.all([retirar(30), retirar(30)]);
+console.log(saldo); // 70 (debería ser 40)
+```
+
+✅ **Bien**
+
+```js
+class Mutex {
+  #cola = Promise.resolve();
+  ejecutar(tarea) {
+    const resultado = this.#cola.then(tarea);
+    this.#cola = resultado.catch(() => {});
+    return resultado;
+  }
+}
+
+const mutex = new Mutex();
+const retirar = (cantidad) => mutex.ejecutar(async () => {
+  const actual = saldo;
+  await sleep(10);
+  saldo = actual - cantidad;
+});
+
+await Promise.all([retirar(30), retirar(30)]);
+console.log(saldo); // 40
+```
+
+## 2. Separar la concurrencia del resto del código (SRP)
+
+El código concurrente tiene sus propios problemas, así que va **separado** de la lógica de negocio. Así el negocio se prueba sin concurrencia.
+
+❌ **Mal**
+
+```js
+const cantidades = await Promise.all(sitios.map(async (sitio) => {
+  const datos = await descargar(sitio);
+  return datos.articulos.filter((a) => a.destacado).length; // negocio mezclado
+}));
+```
+
+✅ **Bien**
+
+```js
+const contarDestacados = (datos) =>          // negocio: función pura
+  datos.articulos.filter((a) => a.destacado).length;
+
+const todos = await Promise.all(sitios.map(descargar));   // solo concurrencia
+const cantidades = todos.map(contarDestacados);
+```
+
+## 3. Limitar los datos compartidos
+
+Lo más seguro es **no compartir datos**: cada tarea recibe lo que necesita por parámetro, usa variables locales o una **copia** (`structuredClone`) y devuelve su resultado. Si algo debe compartirse, se encapsula y se protege en un único sitio.
+
+❌ **Mal**
+
+```js
+let usuarioActual;
+
+async function saludar(usuario) {
+  usuarioActual = usuario;
+  await sleep(10);
+  console.log(`Hola ${usuarioActual}`);
+}
+
+await Promise.all([saludar('Ana'), saludar('Luis')]);
+// Hola Luis
+// Hola Luis   (¡Ana desapareció!)
+```
+
+✅ **Bien**
+
+```js
+async function saludar(usuario) {
+  await sleep(10);
+  console.log(`Hola ${usuario}`);
+}
+// Hola Ana
+// Hola Luis
+```
+
+## 4. Conocer las herramientas del lenguaje
+
+*Específico de JS (en Java sería `java.util.concurrent`).*
+
+No reinventes la rueda y conoce sus trampas.
+
+❌ **Mal**: `forEach` con `async` no espera a las tareas.
+
+```js
+let terminadas = 0;
+urls.forEach(async (u) => { await descargar(u); terminadas++; });
+console.log(terminadas); // 0
+```
+
+✅ **Bien**: `Promise.all` espera a todas; `Promise.allSettled` devuelve el resultado de cada una aunque alguna falle.
+
+```js
+await Promise.all(urls.map(descargar));
+```
+
+## 5. Comprobar y luego actuar
+
+Dos operaciones correctas por separado pueden fallar **juntas** si otra tarea se cuela entre ambas. Deben ocurrir de forma indivisible.
+
+❌ **Mal**: hay un `await` entre `has()` y `set()`.
+
+```js
+async function obtener(id) {
+  if (!cache.has(id)) cache.set(id, await cargarUsuario(id));
+  return cache.get(id);
+}
+// Con dos llamadas a la vez, cargarUsuario se ejecuta 2 veces
+```
+
+✅ **Bien**: guardar la **promesa** en el mismo instante en que se comprueba.
+
+```js
+function obtener(id) {
+  if (!cache.has(id)) cache.set(id, cargarUsuario(id));
+  return cache.get(id);
+}
+// cargarUsuario se ejecuta 1 vez
+```
+
+## 6. Secciones críticas lo más pequeñas posible
+
+Mientras una tarea tiene el bloqueo, las demás esperan. Bloquea **solo** lo compartido y deja fuera el trabajo lento.
+
+❌ **Mal**
+
+```js
+await mutex.ejecutar(async () => {
+  const dato = await descargarDato();   // lento y no necesita bloqueo
+  await guardar(dato);
+});
+```
+
+✅ **Bien**
+
+```js
+const dato = await descargarDato();
+await mutex.ejecutar(() => guardar(dato));
+```
+
+## 7. Modelos de ejecución
+
+| Término | Significado |
+|---|---|
+| **Exclusión mutua** | Solo una tarea accede al recurso a la vez |
+| **Inanición** | Una tarea nunca llega a ejecutarse |
+| **Bloqueo mutuo (deadlock)** | Dos tareas se esperan para siempre. Se evita bloqueando siempre **en el mismo orden** |
+| **Bloqueo activo (livelock)** | Las tareas intentan avanzar pero se estorban sin éxito |
+| **Productor-consumidor** | Una cola de trabajo con un número limitado de trabajadores, para no saturar recursos |
+
+## 8. Cierre correcto
+
+Hacer que un programa arranque es fácil; hacer que **termine bien** no. Hay que planificar el cierre desde el principio.
+
+❌ **Mal**
+
+```js
+async function trabajador() {
+  while (true) await sleep(20);   // nunca termina
+}
+```
+
+✅ **Bien**: los trabajadores revisan una señal de cierre.
+
+```js
+async function trabajador(signal) {
+  while (!signal.aborted) await sleep(20);
+}
+
+const control = new AbortController();
+const tarea = trabajador(control.signal);
+control.abort();   // "¡a cerrar!"
+await tarea;
+```
+
+## 9. Probar código concurrente
+
+Los fallos concurrentes aparecen una vez cada mil ejecuciones, así que hay que **forzarlos**: no ignorar los fallos "esporádicos", probar primero la lógica sin concurrencia y ejecutar **muchas tareas a la vez** con **retardos aleatorios** (*jiggle*).
+
+❌ **Mal**: una sola llamada. La prueba pasa, pero el código está mal.
+
+```js
+await new Contador().incrementar();   // valor = 1, todo "bien"
+```
+
+✅ **Bien**
+
+```js
+const jiggle = () => sleep(Math.random() * 3);   // solo en pruebas
+const contador = new Contador();                 // lee, await jiggle(), escribe
+await Promise.all(Array.from({ length: 50 }, () => contador.incrementar()));
+console.log(contador.valor); // 1 en vez de 50: ¡fallo detectado!
+```
+
+**Idea clave:** hazla **pequeña, aislada y bien probada**: comparte lo mínimo y protege solo lo necesario.
+
