@@ -1519,7 +1519,7 @@ Los tests se escriben justo antes del código que los hace pasar (ver las [3 ley
 
 [Volver al índice](#índice)
 
-# 8.Concurrencia
+# 8. Concurrencia
 ## Idea general
 
 Concurrencia es hacer **varias cosas a la vez** para ganar rendimiento. Es difícil porque el orden de ejecución cambia de una vez a otra, y los fallos aparecen de forma esporádica y son muy difíciles de reproducir.
