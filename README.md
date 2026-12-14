@@ -9,6 +9,7 @@
 - [5. Objetos y estructuras de datos](#5-objetos-y-estructuras-de-datos)
 - [6. Clases](#6-clases)
 - [7. Testing](#7-testing)
+- [8. Concurrencia](#8-concurrencia)
 
 ---
 
@@ -1518,7 +1519,7 @@ Los tests se escriben justo antes del código que los hace pasar (ver las [3 ley
 
 [Volver al índice](#índice)
 
-## 8. Concurrencia
+# Concurrencia
 ## Idea general
 
 Concurrencia es hacer **varias cosas a la vez** para ganar rendimiento. Es difícil porque el orden de ejecución cambia de una vez a otra, y los fallos aparecen de forma esporádica y son muy difíciles de reproducir.
@@ -1744,4 +1745,5 @@ console.log(contador.valor); // 1 en vez de 50: ¡fallo detectado!
 ```
 
 **Idea clave:** hazla **pequeña, aislada y bien probada**: comparte lo mínimo y protege solo lo necesario.
+
 
