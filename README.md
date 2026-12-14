@@ -1519,7 +1519,7 @@ Los tests se escriben justo antes del código que los hace pasar (ver las [3 ley
 
 [Volver al índice](#índice)
 
-# Concurrencia
+# 8.Concurrencia
 ## Idea general
 
 Concurrencia es hacer **varias cosas a la vez** para ganar rendimiento. Es difícil porque el orden de ejecución cambia de una vez a otra, y los fallos aparecen de forma esporádica y son muy difíciles de reproducir.
@@ -1700,6 +1700,125 @@ await mutex.ejecutar(() => guardar(dato));
 | **Bloqueo activo (livelock)** | Las tareas intentan avanzar pero se estorban sin éxito |
 | **Productor-consumidor** | Una cola de trabajo con un número limitado de trabajadores, para no saturar recursos |
 
+### Exclusión mutua
+
+Ya la usamos en la sección 1: solo una tarea a la vez ejecuta el código protegido.
+
+```js
+const mutex = new Mutex();
+await Promise.all([
+  mutex.ejecutar(async () => { /* sección crítica A */ }),
+  mutex.ejecutar(async () => { /* sección crítica B: espera a que A termine */ }),
+]);
+```
+
+### Inanición (starvation)
+
+En JS ocurre, por ejemplo, cuando una tarea acapara el motor con microtareas y otra nunca llega a ejecutarse.
+
+❌ **Mal**: `await Promise.resolve()` solo genera microtareas, y el `setTimeout` nunca llega a ejecutarse.
+
+```js
+let activo = true;
+setTimeout(() => { activo = false; }, 10);   // nunca se ejecuta
+
+async function acaparador() {
+  while (activo) await Promise.resolve();    // el programa se cuelga
+}
+await acaparador();
+```
+
+✅ **Bien**: ceder el turno de verdad con un temporizador.
+
+```js
+async function amable() {
+  while (activo) await sleep(0);             // deja respirar al resto
+}
+await amable();
+```
+
+### Bloqueo mutuo (deadlock)
+
+❌ **Mal**: cada tarea bloquea los recursos en un orden distinto.
+
+```js
+const mutexA = new Mutex();
+const mutexB = new Mutex();
+
+const tarea1 = mutexA.ejecutar(async () => {
+  await sleep(10);
+  await mutexB.ejecutar(async () => console.log('tarea1 terminó'));
+});
+
+const tarea2 = mutexB.ejecutar(async () => {
+  await sleep(10);
+  await mutexA.ejecutar(async () => console.log('tarea2 terminó'));
+});
+
+await Promise.all([tarea1, tarea2]);
+// Nunca se imprime nada: tarea1 espera a B y tarea2 espera a A para siempre
+```
+
+✅ **Bien**: bloquear siempre en el mismo orden (primero A, luego B).
+
+```js
+const tarea1 = mutexA.ejecutar(async () => {
+  await sleep(10);
+  await mutexB.ejecutar(async () => console.log('tarea1 terminó'));
+});
+
+const tarea2 = mutexA.ejecutar(async () => {
+  await sleep(10);
+  await mutexB.ejecutar(async () => console.log('tarea2 terminó'));
+});
+
+await Promise.all([tarea1, tarea2]);
+// tarea1 terminó
+// tarea2 terminó
+```
+
+### Bloqueo activo (livelock)
+
+Las tareas no están bloqueadas, pero se ceden el paso mutuamente y nunca avanzan. Es difícil de reproducir en JS, porque un solo hilo rompe la simetría. La solución habitual es reintentar con un **retardo aleatorio**:
+
+```js
+async function reintentar(operacion, maxIntentos = 5) {
+  for (let i = 0; i < maxIntentos; i++) {
+    if (await operacion()) return true;
+    await sleep(Math.random() * 20);   // retardo distinto en cada tarea: se rompe la simetría
+  }
+  return false;
+}
+```
+
+### Productor-consumidor
+
+Una cola de trabajo con un número limitado de trabajadores, para no saturar recursos (por ejemplo, 100 descargas con solo 3 a la vez).
+
+```js
+async function procesarConLimite(tareas, maxTrabajadores) {
+  const resultados = new Array(tareas.length);
+  let siguiente = 0;
+
+  async function trabajador() {
+    while (siguiente < tareas.length) {
+      const i = siguiente++;                 // síncrono: ninguna otra tarea se cuela
+      resultados[i] = await tareas[i]();
+    }
+  }
+
+  await Promise.all(Array.from({ length: maxTrabajadores }, trabajador));
+  return resultados;
+}
+
+// Uso: 10 tareas, pero solo 3 trabajadores a la vez
+const tareas = Array.from({ length: 10 }, (_, i) => async () => {
+  await sleep(50);
+  return `resultado ${i}`;
+});
+console.log(await procesarConLimite(tareas, 3));
+```
+
 ## 8. Cierre correcto
 
 Hacer que un programa arranque es fácil; hacer que **termine bien** no. Hay que planificar el cierre desde el principio.
@@ -1745,5 +1864,3 @@ console.log(contador.valor); // 1 en vez de 50: ¡fallo detectado!
 ```
 
 **Idea clave:** hazla **pequeña, aislada y bien probada**: comparte lo mínimo y protege solo lo necesario.
-
-
